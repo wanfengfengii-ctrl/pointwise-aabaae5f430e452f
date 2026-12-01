@@ -54,6 +54,11 @@ def accept_correction(db, session_id, lead_id, performer_id, delta, request_id):
     view = read_lead_view(db, lead_id)
     if view.session_id != session_id or view.performer_id != performer_id:
         raise ConflictError('lead view belongs to a different session or performer')
+    floor_check = db.execute(
+        'SELECT performer_id FROM floor_checks WHERE session_id = ?', (session_id,),
+    ).fetchone()
+    if floor_check is not None and floor_check['performer_id'] == performer_id:
+        raise ConflictError('this performer is handled by a floor check at its own entry')
     cursor = db.execute(
         'INSERT INTO accepted_corrections(session_id, lead_id, performer_id, delta) VALUES (?, ?, ?, ?)',
         (session_id, view.lead_id, performer_id, dump_json(delta)),

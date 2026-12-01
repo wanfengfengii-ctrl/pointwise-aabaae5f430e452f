@@ -37,6 +37,17 @@ def load_signed_result(db, run_id):
 def sign_rehearsal(db, session_id, request_id):
     require_text(session_id, 'session_id')
     require_text(request_id, 'request_id')
+    floor_check = db.execute(
+        'SELECT check_id FROM floor_checks WHERE session_id = ?', (session_id,),
+    ).fetchone()
+    if floor_check is not None:
+        replay = db.execute(
+            'SELECT r.run_id FROM signoff_receipts r JOIN rehearsal_runs u ON u.run_id = r.run_id '
+            'WHERE r.request_id = ? AND u.session_id = ?', (request_id, session_id),
+        ).fetchone()
+        if replay is None:
+            raise ConflictError('this session is handled by a floor check at its own entry')
+        return load_signed_result(db, replay['run_id'])
     original = db.execute(
         'SELECT r.run_id, u.session_id FROM signoff_receipts r '
         'JOIN rehearsal_runs u ON u.run_id = r.run_id WHERE r.request_id = ?',

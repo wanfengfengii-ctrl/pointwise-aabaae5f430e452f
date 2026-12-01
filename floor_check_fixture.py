@@ -1,4 +1,5 @@
 import argparse
+import json
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 
@@ -86,6 +87,59 @@ def baseline():
         print(actual)
 
 
+def floor_check():
+    """The documented scene: A, read [1,1], B, close; the desk signs on B alone."""
+    with prepared_pair() as pair:
+        registration = {"check_id": "check-1", "session_id": "day", "lead_id": pair.lead["lead_id"]}
+        for peer in (pair.room, pair.desk):
+            reply = call(peer, "POST", "/floor-checks", **registration)
+            if reply != {"check_id": "check-1", "policy": "wait"}:
+                raise RuntimeError(f"unexpected floor-check registration: {reply}")
+        pending = {}
+        for request in room_requests("check-1"):
+            reply = call(pair.room, "POST", "/floor-checks/room", **request)
+            if reply["request_id"] != request["request_id"]:
+                raise RuntimeError(f"room reply lost its request id: {reply}")
+            pending[request["request_id"]] = reply["record"]
+        # The desk can receive the originals in any order; closing and the reading arrive first.
+        for name in ("end", "reading"):
+            call(pair.desk, "POST", "/floor-checks/import", check_id="check-1", record=pending[name])
+        status = call(pair.desk, "GET", "/floor-checks", check_id="check-1")
+        if status["missing"] != [2]:
+            raise RuntimeError(f"desk should still owe step 2: {status}")
+        refused, _ = request_json(pair.desk.base, "POST", "/floor-checks/sign",
+                                  body={"check_id": "check-1", "request_id": "sheet"})
+        if refused != 202:
+            raise RuntimeError(f"desk signed before step B arrived: {refused}")
+        call(pair.desk, "POST", "/floor-checks/import", check_id="check-1", record=pending["B"])
+        signed = call(pair.desk, "POST", "/floor-checks/sign", check_id="check-1", request_id="sheet")
+        review = signed["sheet"]["review"]
+        # The prefix arrives only after signing and must not change the sheet.
+        call(pair.desk, "POST", "/floor-checks/import", check_id="check-1", record=pending["A"])
+        pair.desk.restart()
+        archived = call(pair.desk, "GET", "/signoffs", sheet_no=signed["sheet"]["sheet_no"])
+        if archived != signed or call(pair.desk, "POST", "/floor-checks/sign",
+                                      check_id="check-1", request_id="sheet") != signed:
+            raise RuntimeError("floor-check sheet changed after reopening or replay")
+        actual = {"signed_point": review["positions"]["lin"], "floor_check": review["floor_check"],
+                  "counted_steps": review["floor_check"]["step_ids"]}
+        expected = {"signed_point": [2, 1],
+                    "floor_check": {"check_id": "check-1", "reading_id": "reading", "point": [1, 1],
+                                    "cutoff_seq": 1, "last_seq": 2, "step_ids": ["B"]},
+                    "counted_steps": ["B"]}
+        if actual != expected:
+            raise RuntimeError(f"floor-check scene changed: {actual}")
+        print("POINTWISE_SCENARIO " + json.dumps({
+            "case_id": "V9",
+            "input": {"A": pending["A"], "reading": pending["reading"], "B": pending["B"],
+                      "close": pending["end"]},
+            "expected": [2, 1], "actual": actual["signed_point"],
+            "downstream_expected": ["B"], "downstream_actual": actual["counted_steps"],
+            "code_paths": ["room/checks.py", "room/desk.py", "rehearsal/http.py"],
+            "oracle": "交读在 [1,1]，其后只有 B 右移一步，签单得 [2,1] 且实做号只计 B；迟到前缀不改原单。",
+        }, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
+
+
 def serve(database, port):
     with make_server(database, port) as server:
         with closing(connect(database)) as db, db:
@@ -102,6 +156,7 @@ def main():
     parser = argparse.ArgumentParser(description="Floor-check rehearsal fixtures")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("baseline")
+    commands.add_parser("floor-check")
     server = commands.add_parser("serve")
     server.add_argument("--host", required=True, choices=["127.0.0.1"])
     server.add_argument("--port", required=True, type=int)
@@ -109,6 +164,8 @@ def main():
     args = parser.parse_args()
     if args.command == "baseline":
         baseline()
+    elif args.command == "floor-check":
+        floor_check()
     else:
         serve(args.db, args.port)
 

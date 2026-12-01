@@ -24,9 +24,11 @@ from floor.marks import load_marks, save_marks
 from rehearsal.archive import retrieve_signoff
 from rehearsal.signoff import sign_rehearsal
 from room.assignment import bind_issue
+from room.checks import handle_room_request, read_local_status, register_check
 from room.corrections import accept_correction, read_correction_result
+from room.desk import import_record, sign_floor_check
 from room.views import read_lead_view
-from storage import ConflictError, connect, dump_json, initialize_database
+from storage import ConflictError, Pending, connect, dump_json, initialize_database
 
 
 class BadRequest(Exception):
@@ -63,6 +65,19 @@ GET_ROUTES = {
     '/signoffs': (retrieve_signoff, 'sheet_no', str),
 }
 
+ROOM_KIND_FIELDS = {
+    'step': ('delta',),
+    'open_read': (),
+    'submit_read': ('read_id', 'point'),
+    'cancel_read': ('read_id',),
+    'close': (),
+}
+
+
+def floor_room(db, check_id, request_id, kind, **fields):
+    return handle_room_request(db, check_id, request_id, kind, **fields)
+
+
 POST_ROUTES = {
     '/sample': (initialize_demo, ()),
     '/venues': (register_venue, ('venue_id', 'name')),
@@ -78,7 +93,13 @@ POST_ROUTES = {
     '/actions': (record_action, ('session_id', 'kind', 'value')),
     '/withdrawals': (withdraw_turn, ('session_id', 'action_id')),
     '/signoffs': (sign_rehearsal, ('session_id', 'request_id')),
+    '/floor-checks': (register_check, ('check_id', 'session_id', 'lead_id')),
+    '/floor-checks/room': (floor_room, ('check_id', 'request_id', 'kind')),
+    '/floor-checks/import': (import_record, ('check_id', 'record')),
+    '/floor-checks/sign': (sign_floor_check, ('check_id', 'request_id')),
 }
+
+GET_ROUTES['/floor-checks'] = (read_local_status, 'check_id', str)
 
 
 def _object(pairs):
@@ -142,8 +163,17 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
             raise ValueError('POST parameters belong in the JSON body')
         handler, fields = route
         body = self._body()
-        if not isinstance(body, dict) or body.keys() != set(fields):
-            raise ValueError('expected JSON fields: ' + ', '.join(fields))
+        if not isinstance(body, dict):
+            raise ValueError('expected a JSON object')
+        if target.path == '/floor-checks/room':
+            kind = body.get('kind')
+            if kind not in ROOM_KIND_FIELDS:
+                raise ValueError('kind must be step, open_read, submit_read, cancel_read or close')
+            expected = set(fields) | set(ROOM_KIND_FIELDS[kind])
+        else:
+            expected = set(fields)
+        if body.keys() != expected:
+            raise ValueError('expected JSON fields: ' + ', '.join(sorted(expected)))
         return handler, body
 
     def _dispatch(self, *, write):
@@ -158,6 +188,8 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
             self._reply(400, {'error': 'bad_request', 'message': str(error)})
         except KeyError as error:
             self._reply(404, {'error': 'not_found', 'message': str(error.args[0])})
+        except Pending as pending:
+            self._reply(202, pending.payload)
         except ConflictError as error:
             self._reply(409, {'error': 'conflict', 'message': str(error)})
         except ValueError as error:

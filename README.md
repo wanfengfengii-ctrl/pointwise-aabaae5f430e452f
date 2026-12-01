@@ -47,6 +47,11 @@ POST 发送 UTF-8 JSON 对象，GET 将同名参数放在查询串。表中列�
 | GET `/positions` | `session_id` | 当前舞台坐标、编排生效修订、标定、当前轴及正式修正出处 |
 | POST `/signoffs` | `session_id`, `request_id` | 固定 `sheet` 与原 `receipt` |
 | GET `/signoffs` | `sheet_no` | 原签单及首执 |
+| POST `/floor-checks` | `check_id`, `session_id`, `lead_id` | `check_id` 与本服务口径 `policy` |
+| POST `/floor-checks/room` | `check_id`, `request_id`, `kind` 及该动作附加字段 | `request_id` 和 `record` |
+| POST `/floor-checks/import` | `check_id`, `record` | 所收 `record` |
+| POST `/floor-checks/sign` | `check_id`, `request_id` | `sheet` 和 `receipt` |
+| GET `/floor-checks` | `check_id` | 本端所知 `check_id`, `policy`, `reading`, `cutoff_seq`, `last_seq`, `missing`, `sheet_no` |
 
 `members` 是已登记舞者号的有序数组，同一成员不可重复。已有名册号可用于其他班场，成员和顺序必须一致。`positions` 是以舞者号为键的舞台点位对象，键集合须与固定名册相同且非空。`marks` 是以踩点名为键的现场测量点位对象。发布标定要求具名原点和至少另一处不同的踩点。以选中点为舞台原点，先从各踩点减去该点得到局部格，再旋转并加回原点。标定的 `grid.points` 为明确可用的舞台点集合。
 
@@ -57,5 +62,7 @@ POST 发送 UTF-8 JSON 对象，GET 将同名参数放在查询串。表中列�
 ## 固定样例
 
 `POST /sample` 建立 `bridge-south` 场地、`day` 班及 `other` 对照班。两位舞者为 `lin` 林青和 `tang` 唐禾。建议以 `{"lin":[1,0],"tang":[0,1]}` 校样和发行，场地标定号从初始化响应读取。场地轴同向，(2,2) 是留空的步格，`edge` 初为 (4,4)。老师可单独更新踩点并发布标定，重复初始化保留原有名册、踩点修改和已发布标定。
+
+校位段另有房间端与签单台两端各自的库，办理细则见 `FLOOR_CHECKS.md`；`python3 -B floor_check_fixture.py floor-check` 演示 A、开读、交读 `[1,1]`、B、收段后签单台按第 2 步 B 签出 `[2,1]`。
 
 演示把林青从 (1,0) 转到 (0,1)，助教依转后领谱右移一步，签单得到 (0,2)。撤回转向后当前为 (1,1)，原单仍为 (0,2)。原回归另覆盖校样缺口、错场和错舞者拒收、同数字异轴、旧谱迟交、原号重投、独立平移、旧单重开复领和签存回滚。

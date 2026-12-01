@@ -8,6 +8,14 @@ class ConflictError(Exception):
     """The request conflicts with an existing business fact."""
 
 
+class Pending(Exception):
+    """The request is valid but its work is not ready yet."""
+
+    def __init__(self, payload):
+        super().__init__('pending work')
+        self.payload = payload
+
+
 SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS venues (
@@ -106,6 +114,65 @@ CREATE TABLE IF NOT EXISTS sheet_archive (
 CREATE TABLE IF NOT EXISTS signoff_receipts (
     request_id TEXT PRIMARY KEY NOT NULL,
     run_id INTEGER NOT NULL UNIQUE REFERENCES signed_sheets(run_id)
+);
+CREATE TABLE IF NOT EXISTS floor_checks (
+    check_id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    lead_id INTEGER NOT NULL UNIQUE REFERENCES room_assignments(lead_id),
+    issue_id INTEGER NOT NULL REFERENCES issues(issue_id),
+    room_id TEXT NOT NULL,
+    performer_id TEXT NOT NULL REFERENCES performers(performer_id)
+);
+CREATE TABLE IF NOT EXISTS check_receipts (
+    check_id TEXT NOT NULL REFERENCES floor_checks(check_id),
+    request_id TEXT NOT NULL,
+    original_request TEXT NOT NULL,
+    record TEXT,
+    PRIMARY KEY (check_id, request_id)
+);
+CREATE TABLE IF NOT EXISTS check_reads (
+    check_id TEXT NOT NULL REFERENCES floor_checks(check_id),
+    read_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'submitted', 'cancelled')),
+    point TEXT,
+    step_seq INTEGER,
+    submit_request_id TEXT,
+    PRIMARY KEY (check_id, read_id)
+);
+CREATE TABLE IF NOT EXISTS check_steps (
+    check_id TEXT NOT NULL REFERENCES floor_checks(check_id),
+    seq INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    delta TEXT NOT NULL,
+    PRIMARY KEY (check_id, seq)
+);
+CREATE TABLE IF NOT EXISTS check_closes (
+    check_id TEXT PRIMARY KEY NOT NULL REFERENCES floor_checks(check_id),
+    request_id TEXT NOT NULL,
+    last_seq INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS check_imports (
+    check_id TEXT NOT NULL REFERENCES floor_checks(check_id),
+    kind TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY (check_id, request_id)
+);
+CREATE TABLE IF NOT EXISTS check_verified (
+    check_id TEXT NOT NULL REFERENCES floor_checks(check_id),
+    kind TEXT NOT NULL CHECK (kind IN ('reading', 'close')),
+    request_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    point TEXT,
+    PRIMARY KEY (check_id, kind)
+);
+CREATE TABLE IF NOT EXISTS check_sheets (
+    check_id TEXT PRIMARY KEY NOT NULL REFERENCES floor_checks(check_id),
+    request_id TEXT NOT NULL UNIQUE,
+    sheet_no TEXT NOT NULL UNIQUE,
+    run_id INTEGER NOT NULL UNIQUE REFERENCES signed_sheets(run_id),
+    sheet TEXT NOT NULL
 );
 COMMIT;
 """

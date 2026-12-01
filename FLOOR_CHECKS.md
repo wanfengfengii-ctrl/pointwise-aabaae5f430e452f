@@ -10,9 +10,9 @@
 | POST `/floor-checks/room` | `check_id`, `request_id`, `kind` 及下表附加字段 | `request_id` 和 `record`。开读、取消成功时 `record` 为 `null` |
 | POST `/floor-checks/import` | `check_id`, `record` | 成功时回报所收 `record` |
 | POST `/floor-checks/sign` | `check_id`, `request_id` | 沿原签单形状返回 `sheet` 和 `receipt` |
-| GET `/floor-checks` | `check_id` | 本端所知 `check_id`, `policy`, `reading`, `last_seq`, `missing`, `sheet_no` |
+| GET `/floor-checks` | `check_id` | 本端所知 `check_id`, `policy`, `reading`, `cutoff_seq`, `last_seq`, `missing`, `sheet_no` |
 
-`check_id` 和请求号是非空字符串。`lead_id` 是原 `/leads` 给出的领谱号，固定房间、舞者、发行及标定。每个班场只登记一段，原参重投返回原登记结果，串场领谱或变更该段绑定返回 409。`policy` 全服务统一取 `wait` 或 `invalidate`。坐标及位移用原接口的两个整数表示。
+`check_id` 和请求号是非空字符串。`lead_id` 是原 `/leads` 给出的领谱号，固定房间、舞者、发行及标定。每个班场只登记一段，原参重投返回原登记结果，串场领谱或变更该段绑定返回 409。`policy` 全服务统一取 `wait` 或 `invalidate`；本实现取 `wait`。坐标及位移用原接口的两个整数表示。
 
 | `kind` | 附加字段 | 现场办理 |
 | --- | --- | --- |
@@ -22,6 +22,8 @@
 | `cancel_read` | `read_id` | 放弃尚未交成的一次开读 |
 | `close` | 无 | 交读成功后可收段，出具 `close` 原件并固定最后一步。收段后仅复领已成功的动作 |
 
+成功的 `POST /floor-checks/room` 回报 `{'request_id': ..., 'record': ...}`；开读与取消成功时 `record` 为 `null`。登记回报 `{'check_id': ..., 'policy': ...}`。`GET /floor-checks` 只看本端已知：房间端报本端已实做、已交成的读格和已收段，签单台报已收到的原件。
+
 `read_id` 只关联开读请求。读格时据此交读，实做序由房间证明。一段只交成一次读格。开读到交读之间若有实做，原读格即失格，连移回同格或零步也算实做。采用 `wait` 时，开读期间的步移返回 202，未实做也无步移原件。成功交读或取消后，原请求可以续办。采用 `invalidate` 时，步移可照常实做，跨过实做的交读返回 409，可以重新开读。成功动作按同号同参复领原回报，包括重开以后。已经成功的号改参、交错读号、终局冲突均返回 409。
 
 ## 原件和签单
@@ -30,7 +32,7 @@
 
 签单台按同段绑定接收原件。乱序可收，原件重送回报同一件。串段、异件占用同一实做序、同一原件号异件，以及和已经核实的读格或收段事实冲突的原件返回 409，已有事实保留。接到末序前后的读格和步移次序均以房间原件为准。已签后仍可收同段合法的迟到前缀，原单保持原样。
 
-查段中的 `reading` 是已核读格原件，`last_seq` 是已核收段末序，`sheet_no` 是已签单号。尚未知的项为 `null`。读格或末序还未知时 `missing` 为 `null`。两界齐备后，`missing` 为截点之后至末序仍欠的实做序升序列表。欠读数、末序或后缀步移时，签单返回 202，可查欠项并凭原号续办。
+查段中的 `reading` 是已核读格原件，`cutoff_seq` 是它的截点序号，`last_seq` 是已核收段末序，`sheet_no` 是已签单号。尚未知的项为 `null`。读格或末序还未知时 `missing` 为 `null`。两界齐备后，`missing` 为截点之后至末序仍欠的实做序升序列表。欠读数、末序或后缀步移时，签单返回 202，可查欠项并凭原号续办。
 
 实站格和最终核定沿用固定发行的格点资格。签单时，校位舞者从实站格接续截点后的完整后缀，使用原领谱轴。其他舞者沿用签单台普通核定及修正依据。`sheet.review.positions` 沿原形状返回全队落点。`sheet.review.floor_check` 保存 `check_id`、`reading_id`（读格原件请求号）、`point`、`cutoff_seq`、`last_seq` 和 `step_ids`（按实做序计入的步移请求号）。每段只签出一份校位单，成功时可按原签单号从 GET `/signoffs` 领取，也可同号同参从校位签单入口复领。签单请求号沿用原来的全库作用域。
 
